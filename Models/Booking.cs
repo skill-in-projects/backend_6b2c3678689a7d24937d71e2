@@ -8,6 +8,7 @@ public class Booking
     public DateTime VisitAt { get; set; }
     public string Notes { get; set; } = "";
     public string Status { get; set; } = "";
+    public string ResultNote { get; set; } = "";
     public DateTime CreatedAt { get; set; }
 }
 

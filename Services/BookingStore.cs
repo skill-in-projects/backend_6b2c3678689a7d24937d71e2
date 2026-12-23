@@ -3,10 +3,11 @@ using Npgsql;
 
 namespace Backend.Services;
 
-// Saves and reads bookings. The table is created the first time it is needed.
+// Saves booking jobs, hands them to the worker one at a time, and reads them back.
+// The tables are created the first time they are needed.
 public class BookingStore
 {
-    private const string Columns = "id, owner_name, cat_name, visit_at, notes, status, created_at";
+    private const string Columns = "id, owner_name, cat_name, visit_at, notes, status, result_note, created_at";
 
     private readonly string _connectionString;
     private readonly SemaphoreSlim _tableLock = new(1, 1);
@@ -22,9 +23,9 @@ public class BookingStore
     {
         await using var conn = await OpenAsync();
         const string sql = """
-            INSERT INTO public.bookings (owner_name, cat_name, visit_at, notes, status)
-            VALUES (@owner, @cat, @visit, @notes, 'Waiting')
-            RETURNING id, owner_name, cat_name, visit_at, notes, status, created_at;
+            INSERT INTO public.booking_jobs (owner_name, cat_name, visit_at, notes, status)
+            VALUES (@owner, @cat, @visit, @notes, 'waiting')
+            RETURNING id, owner_name, cat_name, visit_at, notes, status, result_note, created_at;
             """;
         await using var cmd = new NpgsqlCommand(sql, conn);
         cmd.Parameters.AddWithValue("owner", ownerName);
@@ -41,7 +42,7 @@ public class BookingStore
     {
         await using var conn = await OpenAsync();
         var filter = ownerName is null ? "" : "WHERE owner_name = @owner ";
-        var sql = $"SELECT {Columns} FROM public.bookings {filter}ORDER BY created_at DESC LIMIT 100;";
+        var sql = $"SELECT {Columns} FROM public.booking_jobs {filter}ORDER BY id DESC LIMIT 100;";
         await using var cmd = new NpgsqlCommand(sql, conn);
         if (ownerName is not null)
         {
@@ -57,13 +58,62 @@ public class BookingStore
         return bookings;
     }
 
+    // Takes the oldest waiting job and marks it in progress. Returns null when the queue is empty.
+    public async Task<Booking?> ClaimNextWaitingAsync()
+    {
+        await using var conn = await OpenAsync();
+        var sql = $"""
+            UPDATE public.booking_jobs SET status = 'in_progress', updated_at = NOW()
+            WHERE id = (
+                SELECT id FROM public.booking_jobs
+                WHERE status = 'waiting'
+                ORDER BY id
+                LIMIT 1
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING {Columns};
+            """;
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        return await reader.ReadAsync() ? Read(reader) : null;
+    }
+
+    public async Task FinishAsync(int id, string status, string resultNote)
+    {
+        await using var conn = await OpenAsync();
+        const string sql = """
+            UPDATE public.booking_jobs SET status = @status, result_note = @note, updated_at = NOW()
+            WHERE id = @id;
+            """;
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("status", status);
+        cmd.Parameters.AddWithValue("note", resultNote);
+        cmd.Parameters.AddWithValue("id", id);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    // The stand-in calendar keeps one job per visit time. Returns false when that time is already taken.
+    public async Task<bool> ReserveSlotAsync(int jobId, DateTime visitAt)
+    {
+        await using var conn = await OpenAsync();
+        const string sql = """
+            INSERT INTO public.stand_in_calendar_slots (visit_at, job_id)
+            VALUES (@visit, @job)
+            ON CONFLICT (visit_at) DO NOTHING;
+            """;
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("visit", visitAt);
+        cmd.Parameters.AddWithValue("job", jobId);
+        return await cmd.ExecuteNonQueryAsync() == 1;
+    }
+
     private async Task<NpgsqlConnection> OpenAsync()
     {
         var conn = new NpgsqlConnection(_connectionString);
         try
         {
             await conn.OpenAsync();
-            await EnsureTableAsync(conn);
+            await EnsureTablesAsync(conn);
             return conn;
         }
         catch
@@ -73,7 +123,7 @@ public class BookingStore
         }
     }
 
-    private async Task EnsureTableAsync(NpgsqlConnection conn)
+    private async Task EnsureTablesAsync(NpgsqlConnection conn)
     {
         if (_tableReady) return;
 
@@ -83,14 +133,21 @@ public class BookingStore
             if (_tableReady) return;
 
             const string sql = """
-                CREATE TABLE IF NOT EXISTS public.bookings (
+                CREATE TABLE IF NOT EXISTS public.booking_jobs (
                     id SERIAL PRIMARY KEY,
                     owner_name TEXT NOT NULL,
                     cat_name TEXT NOT NULL,
                     visit_at TIMESTAMP NOT NULL,
                     notes TEXT NOT NULL DEFAULT '',
-                    status TEXT NOT NULL DEFAULT 'Waiting',
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    status TEXT NOT NULL DEFAULT 'waiting',
+                    result_note TEXT NOT NULL DEFAULT '',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                CREATE INDEX IF NOT EXISTS booking_jobs_status_idx ON public.booking_jobs (status, id);
+                CREATE TABLE IF NOT EXISTS public.stand_in_calendar_slots (
+                    visit_at TIMESTAMP PRIMARY KEY,
+                    job_id INTEGER NOT NULL
                 );
                 """;
             await using var cmd = new NpgsqlCommand(sql, conn);
@@ -111,6 +168,7 @@ public class BookingStore
         VisitAt = reader.GetDateTime(3),
         Notes = reader.GetString(4),
         Status = reader.GetString(5),
-        CreatedAt = reader.GetDateTime(6),
+        ResultNote = reader.GetString(6),
+        CreatedAt = reader.GetDateTime(7),
     };
 }

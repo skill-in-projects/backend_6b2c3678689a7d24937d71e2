@@ -45,7 +45,6 @@ public class BookingsController : ControllerBase
         try
         {
             var ownerName = string.IsNullOrWhiteSpace(owner) ? null : owner.Trim();
-            // Waiting bookings are the queue the operator watches; the queue itself is added in a later step.
             var bookings = await _store.ListAsync(ownerName);
             return Ok(bookings);
         }
