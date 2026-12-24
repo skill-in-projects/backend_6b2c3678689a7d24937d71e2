@@ -94,6 +94,19 @@ public class BookingStore
         await cmd.ExecuteNonQueryAsync();
     }
 
+    // Puts a booking that gave up back in line, with its tries counted again.
+    public async Task ReopenAsync(int id)
+    {
+        await using var conn = await OpenAsync();
+        const string sql = """
+            UPDATE public.booking_jobs SET status = 'waiting', attempts = 0, result_note = '', updated_at = NOW()
+            WHERE id = @id;
+            """;
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("id", id);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     // The stand-in calendar keeps one job per visit time. Returns false when that time is already taken.
     public async Task<bool> ReserveSlotAsync(int jobId, DateTime visitAt)
     {

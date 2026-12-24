@@ -74,6 +74,33 @@ public class PaymentStore
         await cmd.ExecuteNonQueryAsync();
     }
 
+    // The worker gave up on this job. It stays out of the queue until a person sends it back.
+    public async Task GiveUpAsync(int bookingId, string resultNote)
+    {
+        await using var conn = await OpenAsync();
+        const string sql = """
+            UPDATE public.payment_jobs SET status = 'failed', lease_until = NULL, result_note = @note, updated_at = NOW()
+            WHERE booking_id = @booking;
+            """;
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("note", resultNote);
+        cmd.Parameters.AddWithValue("booking", bookingId);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    // Puts a job that gave up back in line, with its tries counted again.
+    public async Task ReopenAsync(int bookingId)
+    {
+        await using var conn = await OpenAsync();
+        const string sql = """
+            UPDATE public.payment_jobs SET status = 'waiting', attempts = 0, lease_until = NULL, result_note = '', updated_at = NOW()
+            WHERE booking_id = @booking;
+            """;
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("booking", bookingId);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     // Writes a note but keeps the lease running, so the job waits for it to end.
     public async Task NoteAsync(int id, string resultNote)
     {

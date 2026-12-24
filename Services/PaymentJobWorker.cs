@@ -4,14 +4,18 @@ namespace Backend.Services;
 // It runs in the background, so the booking page never waits for a charge.
 public class PaymentJobWorker : BackgroundService
 {
+    private const int MaxTries = 4;
+
     private readonly PaymentStore _store;
     private readonly StandInPaymentProvider _provider;
+    private readonly DeadLetterStore _deadLetters;
     private readonly ILogger<PaymentJobWorker> _logger;
 
-    public PaymentJobWorker(PaymentStore store, StandInPaymentProvider provider, ILogger<PaymentJobWorker> logger)
+    public PaymentJobWorker(PaymentStore store, StandInPaymentProvider provider, DeadLetterStore deadLetters, ILogger<PaymentJobWorker> logger)
     {
         _store = store;
         _provider = provider;
+        _deadLetters = deadLetters;
         _logger = logger;
     }
 
@@ -25,6 +29,15 @@ public class PaymentJobWorker : BackgroundService
                 if (job is null)
                 {
                     await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
+                    continue;
+                }
+
+                // Claiming counts this try, so a job past its last try is given up here, without another charge.
+                if (job.Attempts > MaxTries)
+                {
+                    const string note = "Could not charge after 4 tries.";
+                    await _store.GiveUpAsync(job.BookingId, note);
+                    await _deadLetters.AddAsync("payment", job.BookingId, job.OwnerName, job.Attempts - 1, job.ResultNote);
                     continue;
                 }
 

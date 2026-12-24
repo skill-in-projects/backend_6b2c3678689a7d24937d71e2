@@ -11,13 +11,15 @@ public class BookingJobWorker : BackgroundService
     private readonly BookingStore _store;
     private readonly StandInSitterCalendar _calendar;
     private readonly PaymentStore _payments;
+    private readonly DeadLetterStore _deadLetters;
     private readonly ILogger<BookingJobWorker> _logger;
 
-    public BookingJobWorker(BookingStore store, StandInSitterCalendar calendar, PaymentStore payments, ILogger<BookingJobWorker> logger)
+    public BookingJobWorker(BookingStore store, StandInSitterCalendar calendar, PaymentStore payments, DeadLetterStore deadLetters, ILogger<BookingJobWorker> logger)
     {
         _store = store;
         _calendar = calendar;
         _payments = payments;
+        _deadLetters = deadLetters;
         _logger = logger;
     }
 
@@ -70,7 +72,10 @@ public class BookingJobWorker : BackgroundService
             {
                 if (attempt == MaxTries)
                 {
-                    await _store.UpdateStatusAsync(job.Id, "failed", attempt, "Could not confirm. The sitter's calendar did not answer after 4 tries.");
+                    const string note = "Could not confirm. The sitter's calendar did not answer after 4 tries.";
+                    await _store.UpdateStatusAsync(job.Id, "failed", attempt, note);
+                    // The worker gives up here, so the job goes to the list for a person to decide.
+                    await _deadLetters.AddAsync("booking", job.Id, job.OwnerName, attempt, note);
                     return;
                 }
 
