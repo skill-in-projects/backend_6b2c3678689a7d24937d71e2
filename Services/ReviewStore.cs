@@ -17,18 +17,20 @@ public class ReviewStore
             ?? throw new InvalidOperationException("Database connection string not found");
     }
 
-    public async Task<SitterReview> AddAsync(string ownerName, int rating, string comment)
+    // sitterId is null for a review of the stand-in sitter in general.
+    public async Task<SitterReview> AddAsync(string ownerName, int rating, string comment, int? sitterId = null)
     {
         await using var conn = await OpenAsync();
         const string sql = """
-            INSERT INTO public.sitter_reviews (owner_name, rating, comment)
-            VALUES (@owner, @rating, @comment)
+            INSERT INTO public.sitter_reviews (owner_name, rating, comment, sitter_id)
+            VALUES (@owner, @rating, @comment, @sitter)
             RETURNING id, owner_name, rating, comment, created_at;
             """;
         await using var cmd = new NpgsqlCommand(sql, conn);
         cmd.Parameters.AddWithValue("owner", ownerName);
         cmd.Parameters.AddWithValue("rating", rating);
         cmd.Parameters.AddWithValue("comment", comment);
+        cmd.Parameters.AddWithValue("sitter", (object?)sitterId ?? DBNull.Value);
 
         await using var reader = await cmd.ExecuteReaderAsync();
         await reader.ReadAsync();
@@ -64,6 +66,28 @@ public class ReviewStore
         return await cmd.ExecuteNonQueryAsync() > 0;
     }
 
+    // The reviews left for one sitter, newest first.
+    public async Task<List<SitterReview>> ListForSitterAsync(int sitterId)
+    {
+        await using var conn = await OpenAsync();
+        const string sql = """
+            SELECT id, owner_name, rating, comment, created_at
+            FROM public.sitter_reviews
+            WHERE sitter_id = @sitter
+            ORDER BY id DESC
+            LIMIT 100;
+            """;
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("sitter", sitterId);
+        var reviews = new List<SitterReview>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            reviews.Add(Read(reader));
+        }
+        return reviews;
+    }
+
     private async Task<NpgsqlConnection> OpenAsync()
     {
         var conn = new NpgsqlConnection(_connectionString);
@@ -97,6 +121,7 @@ public class ReviewStore
                     comment TEXT NOT NULL DEFAULT '',
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
+                ALTER TABLE public.sitter_reviews ADD COLUMN IF NOT EXISTS sitter_id INTEGER;
                 """;
             await using var cmd = new NpgsqlCommand(sql, conn);
             await cmd.ExecuteNonQueryAsync();
