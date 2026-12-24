@@ -11,6 +11,7 @@ builder.Services.AddSingleton<Backend.Services.PaymentStore>();
 builder.Services.AddSingleton<Backend.Services.StandInPaymentProvider>();
 builder.Services.AddHostedService<Backend.Services.PaymentJobWorker>();
 builder.Services.AddSingleton<Backend.Services.DeadLetterStore>();
+builder.Services.AddSingleton<Backend.Services.ReviewStore>();
 
 // CORS configuration - Allow GitHub Pages and all origins
 builder.Services.AddCors(options =>
