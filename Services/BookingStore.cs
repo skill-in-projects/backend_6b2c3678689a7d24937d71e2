@@ -7,7 +7,7 @@ namespace Backend.Services;
 // The tables are created the first time they are needed.
 public class BookingStore
 {
-    private const string Columns = "id, owner_name, cat_name, visit_at, notes, status, result_note, created_at";
+    private const string Columns = "id, owner_name, cat_name, visit_at, notes, status, result_note, created_at, attempts";
 
     private readonly string _connectionString;
     private readonly SemaphoreSlim _tableLock = new(1, 1);
@@ -25,7 +25,7 @@ public class BookingStore
         const string sql = """
             INSERT INTO public.booking_jobs (owner_name, cat_name, visit_at, notes, status)
             VALUES (@owner, @cat, @visit, @notes, 'waiting')
-            RETURNING id, owner_name, cat_name, visit_at, notes, status, result_note, created_at;
+            RETURNING id, owner_name, cat_name, visit_at, notes, status, result_note, created_at, attempts;
             """;
         await using var cmd = new NpgsqlCommand(sql, conn);
         cmd.Parameters.AddWithValue("owner", ownerName);
@@ -78,15 +78,17 @@ public class BookingStore
         return await reader.ReadAsync() ? Read(reader) : null;
     }
 
-    public async Task FinishAsync(int id, string status, string resultNote)
+    // Saves the job's status, how many tries it has had so far, and a note for the owner.
+    public async Task UpdateStatusAsync(int id, string status, int attempts, string resultNote)
     {
         await using var conn = await OpenAsync();
         const string sql = """
-            UPDATE public.booking_jobs SET status = @status, result_note = @note, updated_at = NOW()
+            UPDATE public.booking_jobs SET status = @status, attempts = @attempts, result_note = @note, updated_at = NOW()
             WHERE id = @id;
             """;
         await using var cmd = new NpgsqlCommand(sql, conn);
         cmd.Parameters.AddWithValue("status", status);
+        cmd.Parameters.AddWithValue("attempts", attempts);
         cmd.Parameters.AddWithValue("note", resultNote);
         cmd.Parameters.AddWithValue("id", id);
         await cmd.ExecuteNonQueryAsync();
@@ -144,6 +146,7 @@ public class BookingStore
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
+                ALTER TABLE public.booking_jobs ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
                 CREATE INDEX IF NOT EXISTS booking_jobs_status_idx ON public.booking_jobs (status, id);
                 CREATE TABLE IF NOT EXISTS public.stand_in_calendar_slots (
                     visit_at TIMESTAMP PRIMARY KEY,
@@ -170,5 +173,6 @@ public class BookingStore
         Status = reader.GetString(5),
         ResultNote = reader.GetString(6),
         CreatedAt = reader.GetDateTime(7),
+        Attempts = reader.GetInt32(8),
     };
 }

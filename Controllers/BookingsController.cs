@@ -9,10 +9,20 @@ namespace Backend.Controllers;
 public class BookingsController : ControllerBase
 {
     private readonly BookingStore _store;
+    private readonly StandInSitterCalendar _calendar;
 
-    public BookingsController(BookingStore store)
+    public BookingsController(BookingStore store, StandInSitterCalendar calendar)
     {
         _store = store;
+        _calendar = calendar;
+    }
+
+    // Test switch for the operator: the stand-in calendar fails every call for one minute.
+    [HttpPost("outage")]
+    public IActionResult StartCalendarOutage()
+    {
+        _calendar.StartOutage(TimeSpan.FromMinutes(1));
+        return Ok(new { message = "The stand-in calendar is down for 1 minute." });
     }
 
     [HttpPost]

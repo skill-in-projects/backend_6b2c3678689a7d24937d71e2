@@ -10,6 +10,7 @@ public class Booking
     public string Status { get; set; } = "";
     public string ResultNote { get; set; } = "";
     public DateTime CreatedAt { get; set; }
+    public int Attempts { get; set; }
 }
 
 public record CreateBookingRequest(string? OwnerName, string? CatName, DateTime VisitAt, string? Notes);

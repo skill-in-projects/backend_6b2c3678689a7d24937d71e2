@@ -1,9 +1,13 @@
+using Backend.Models;
+
 namespace Backend.Services;
 
 // Takes waiting bookings one at a time, oldest first, and checks each one with the sitter's calendar.
 // It runs in the background, so the Book button never waits for it.
 public class BookingJobWorker : BackgroundService
 {
+    private const int MaxTries = 4;
+
     private readonly BookingStore _store;
     private readonly StandInSitterCalendar _calendar;
     private readonly ILogger<BookingJobWorker> _logger;
@@ -28,8 +32,7 @@ public class BookingJobWorker : BackgroundService
                     continue;
                 }
 
-                var result = await _calendar.BookAsync(job.Id, job.VisitAt);
-                await _store.FinishAsync(job.Id, result.Accepted ? "done" : "rejected", result.Note);
+                await CheckWithRetriesAsync(job, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -39,6 +42,32 @@ public class BookingJobWorker : BackgroundService
             {
                 _logger.LogError(ex, "Booking worker hit an error");
                 await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
+            }
+        }
+    }
+
+    // Tries the calendar up to MaxTries times, waiting 2, 4, then 8 seconds between tries.
+    private async Task CheckWithRetriesAsync(Booking job, CancellationToken stoppingToken)
+    {
+        for (var attempt = 1; attempt <= MaxTries; attempt++)
+        {
+            await _store.UpdateStatusAsync(job.Id, "in_progress", attempt, "");
+            try
+            {
+                var result = await _calendar.BookAsync(job.Id, job.VisitAt);
+                await _store.UpdateStatusAsync(job.Id, result.Accepted ? "done" : "rejected", attempt, result.Note);
+                return;
+            }
+            catch (StandInSitterCalendar.UnavailableException)
+            {
+                if (attempt == MaxTries)
+                {
+                    await _store.UpdateStatusAsync(job.Id, "failed", attempt, "Could not confirm. The sitter's calendar did not answer after 4 tries.");
+                    return;
+                }
+
+                await _store.UpdateStatusAsync(job.Id, "retrying", attempt, "The sitter's calendar did not answer. Trying again.");
+                await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), stoppingToken);
             }
         }
     }
