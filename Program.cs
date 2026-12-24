@@ -7,6 +7,9 @@ builder.Services.AddSwaggerGen();
 builder.Services.AddSingleton<Backend.Services.BookingStore>();
 builder.Services.AddSingleton<Backend.Services.StandInSitterCalendar>();
 builder.Services.AddHostedService<Backend.Services.BookingJobWorker>();
+builder.Services.AddSingleton<Backend.Services.PaymentStore>();
+builder.Services.AddSingleton<Backend.Services.StandInPaymentProvider>();
+builder.Services.AddHostedService<Backend.Services.PaymentJobWorker>();
 
 // CORS configuration - Allow GitHub Pages and all origins
 builder.Services.AddCors(options =>

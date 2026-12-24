@@ -10,12 +10,14 @@ public class BookingJobWorker : BackgroundService
 
     private readonly BookingStore _store;
     private readonly StandInSitterCalendar _calendar;
+    private readonly PaymentStore _payments;
     private readonly ILogger<BookingJobWorker> _logger;
 
-    public BookingJobWorker(BookingStore store, StandInSitterCalendar calendar, ILogger<BookingJobWorker> logger)
+    public BookingJobWorker(BookingStore store, StandInSitterCalendar calendar, PaymentStore payments, ILogger<BookingJobWorker> logger)
     {
         _store = store;
         _calendar = calendar;
+        _payments = payments;
         _logger = logger;
     }
 
@@ -47,6 +49,7 @@ public class BookingJobWorker : BackgroundService
     }
 
     // Tries the calendar up to MaxTries times, waiting 2, 4, then 8 seconds between tries.
+    // A booking that is confirmed also gets its payment queued.
     private async Task CheckWithRetriesAsync(Booking job, CancellationToken stoppingToken)
     {
         for (var attempt = 1; attempt <= MaxTries; attempt++)
@@ -56,6 +59,11 @@ public class BookingJobWorker : BackgroundService
             {
                 var result = await _calendar.BookAsync(job.Id, job.VisitAt);
                 await _store.UpdateStatusAsync(job.Id, result.Accepted ? "done" : "rejected", attempt, result.Note);
+                if (result.Accepted)
+                {
+                    // A visit that is booked gets its charge queued.
+                    await _payments.EnqueueAsync(job.Id, job.OwnerName);
+                }
                 return;
             }
             catch (StandInSitterCalendar.UnavailableException)
