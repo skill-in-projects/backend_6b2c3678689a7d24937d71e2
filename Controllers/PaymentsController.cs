@@ -40,4 +40,12 @@ public class PaymentsController : ControllerBase
         _provider.StopAfterNextCapture();
         return Ok(new { message = "The next charge will lose its reply after the money is taken." });
     }
+
+    // Test switch for the operator: the next charge is refused and nothing is taken.
+    [HttpPost("decline-next-charge")]
+    public IActionResult DeclineNextCharge()
+    {
+        _provider.DeclineNextCharge();
+        return Ok(new { message = "The next charge will be refused." });
+    }
 }

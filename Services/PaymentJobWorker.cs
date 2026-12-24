@@ -53,6 +53,13 @@ public class PaymentJobWorker : BackgroundService
                     // The worker stops here. The job stays in progress until its lease runs out, then comes back.
                     await _store.NoteAsync(job.Id, "The provider's reply was lost. The job comes back when its 30 second lease ends.");
                 }
+                catch (StandInPaymentProvider.DeclinedException)
+                {
+                    // A refused charge takes no money, so it goes to a person at once, with no automatic retry.
+                    const string note = "The provider declined the charge. Nothing was taken.";
+                    await _store.GiveUpAsync(job.BookingId, note);
+                    await _deadLetters.AddAsync("payment", job.BookingId, job.OwnerName, job.Attempts, note);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
