@@ -58,4 +58,22 @@ public class ReviewsController : ControllerBase
             return StatusCode(503, new { code = "database_resting", error = "This app is resting and will be back soon." });
         }
     }
+
+    // Deletes one review by its number.
+    [HttpDelete("{id:int}")]
+    public async Task<IActionResult> Delete(int id)
+    {
+        try
+        {
+            if (await _store.DeleteAsync(id))
+            {
+                return NoContent();
+            }
+            return NotFound(new { error = "That review was not found." });
+        }
+        catch (Exception ex) when (DatabaseLimit.IsExceeded(ex))
+        {
+            return StatusCode(503, new { code = "database_resting", error = "This app is resting and will be back soon." });
+        }
+    }
 }

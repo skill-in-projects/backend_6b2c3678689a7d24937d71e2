@@ -54,6 +54,16 @@ public class ReviewStore
         return reviews;
     }
 
+    // Deletes one review. Returns false when no review has that number.
+    public async Task<bool> DeleteAsync(int id)
+    {
+        await using var conn = await OpenAsync();
+        const string sql = "DELETE FROM public.sitter_reviews WHERE id = @id;";
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("id", id);
+        return await cmd.ExecuteNonQueryAsync() > 0;
+    }
+
     private async Task<NpgsqlConnection> OpenAsync()
     {
         var conn = new NpgsqlConnection(_connectionString);
